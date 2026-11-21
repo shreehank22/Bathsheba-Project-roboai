@@ -2,6 +2,10 @@
 
 A robotics project focused on 7-DOF manipulator control, planning, and perception for compliant robotic manipulation. The repository includes custom kinematic and trajectory tooling, impedance controllers, environment setups, and perception utilities for robot interaction tasks.
 
+![Camera-guided pick-and-place under Cartesian impedance control](docs/media/impedance_pick_place/impedance_pick_place_grasp_carry.gif)
+
+*Camera-guided pick-and-place on a simulated Franka Panda under Cartesian impedance control (`scripts/run_impedance.py`). See [Pick-and-place demo](#pick-and-place-demo) for more.*
+
 ## Overview
 
 - Custom kinematic stack for 7-DOF manipulators
@@ -25,6 +29,10 @@ Bathsheba-Project-roboai/
 │   ├── CS_impedance_controller.py
 │   ├── grasp_check.py
 │   └── JS_impedance_controller.py
+├── docs/
+│   ├── error_budget.md
+│   └── media/
+│       └── impedance_pick_place/
 ├── envs/
 │   ├── __init__.py
 │   └── reach_env.py
@@ -176,6 +184,26 @@ Values below are read off the plots in [assets/](assets/) and are approximate, e
 
 ![Grasp hold](assets/test9_grasp_hold.png)
 
+### Pick-and-place demo
+
+`run_impedance.py` runs the full task on the Cartesian impedance controller (Kp = 1000 N/m, Kr = 100 N·m/rad, critical damping, null-space Kn = 20). The fixed camera finds the cube and the green patch. The arm moves above the cube, the wrist camera refines the cube's position and yaw, and the arm grasps, lifts 0.20 m, carries, places and retreats. In the default scene the task completes at 17.02 s with a place error of 0.23 mm.
+
+![Pick-and-place phases](docs/media/impedance_pick_place/filmstrip_pick_place_phases.png)
+
+**Cube turned 30°.** The wrist camera estimates the yaw as 30.0°, and the gripper turns to match it during the descent. The cube is placed with a 1.36 mm error and keeps its 30° yaw, because the pipeline doesn't straighten it before placing.
+
+![Cube turned 30°: the wrist camera estimates the yaw and the gripper turns to match](docs/media/impedance_pick_place/impedance_pick_place_yaw30_grasp.gif)
+
+**Tracking.** End-effector position error stays below 0.6 mm through the whole task, peaking at 0.55 mm at the start of the lift with the cube in hand. Closing the gripper causes a small disturbance: the error jumps to about 0.25 mm and holds at about 0.15 mm until the lift. The 30° run tracks almost identically.
+
+![End-effector tracking error](docs/media/impedance_pick_place/plot_ee_tracking_error.png)
+
+**Impedance vs position servo.** At the grasp and place-down poses, the impedance controller sags 0.05 mm and 0.31 mm below the commanded height. The joint position servo (`run_pick_place.py`) sags 4.56 mm and 6.82 mm, measured the same way on the same scene.
+
+![Sag: impedance vs position servo](docs/media/impedance_pick_place/plot_sag_impedance_vs_position_servo.png)
+
+Full videos: [default scene (MP4, 18 s)](docs/media/impedance_pick_place/impedance_pick_place_full.mp4) and [cube turned 30° (MP4, 18 s)](docs/media/impedance_pick_place/impedance_pick_place_yaw30.mp4). [docs/media/impedance_pick_place/](docs/media/impedance_pick_place/README.md) lists every media file, the command to regenerate them (`make_media.py`), and the anomalies the renders revealed.
+
 ### Pick-and-place error budget
 
 Over 20 randomized cube start poses (x, y and yaw up to ±45°), the impedance pick-and-place pipeline (`run_impedance.py`) succeeded in all 20 trials. Mean place error was 1.08 mm (max 2.30 mm) and grew with the cube's yaw. [docs/error_budget.md](docs/error_budget.md) breaks the error into five measured terms (patch-detection bias, end-effector tracking, in-hand offset, carry drift, release shift) and covers the self-centering and fingertip-pad findings and the open questions.
@@ -225,6 +253,10 @@ Perception uses two simulated cameras, both 640×480. Intrinsics come from each 
 How these perception errors feed into the final placement error is broken down in [docs/error_budget.md](docs/error_budget.md).
 
 ![Cube detection](assets/detection_debug.png)
+
+What the pipeline sees in the default scene: the fixed-camera startup frame with the cube and patch centroids, and the wrist-camera frame at the detection step with the minimum-area rectangle used for yaw.
+
+![Fixed and wrist camera detections](docs/media/impedance_pick_place/perception_fixed_and_wrist_cam.png)
 
 ## Notes
 

@@ -1,0 +1,46 @@
+Initial detection: Detected=True, Centroid=(298, 336)
+Initial cube position: [ 0.44952827 -0.16920944  0.42660672]
+Green patch detection: Detected=True, Centroid=(336.29606408916754, 263.08220132358065)
+Green patch position: [0.54857531 0.14999428 0.4015    ]
+Green patch true position: [0.55  0.15  0.401]
+Green patch x-y error: 1.42 mm
+dof_damping[:7] = [1. 1. 1. 1. 1. 1. 1.]
+dof_frictionloss[:7] = [0. 0. 0. 0. 0. 0. 0.]
+[ 0.00s] moving to pre-grasp [ 0.45  -0.169  0.677]
+t =  0.00 s | EE pos = [ 0.3069 -0.      0.5903] | ||e_p|| = 0.000 mm
+t =  1.00 s | EE pos = [ 0.3275 -0.0244  0.6027] | ||e_p|| = 0.091 mm
+t =  2.00 s | EE pos = [ 0.3971 -0.107   0.6448] | ||e_p|| = 0.035 mm
+t =  3.00 s | EE pos = [ 0.4463 -0.1653  0.6746] | ||e_p|| = 0.096 mm
+[ 3.50s] pre-grasp reached, holding
+t =  4.00 s | EE pos = [ 0.4495 -0.1692  0.6766] | ||e_p|| = 0.000 mm
+[ 4.00s] hold done, running wrist detection
+[ 4.01s] wrist refined cube: [ 0.4489 -0.1489  0.4249] | true: [ 0.45   -0.15    0.4249] | x-y err 1.55 mm
+[ 4.01s] estimated yaw: 30.0 deg
+[ 4.01s] descending to grasp [ 0.449 -0.149  0.535]
+t =  5.00 s | EE pos = [ 0.4492 -0.1592  0.6068] | ||e_p|| = 0.048 mm
+t =  6.00 s | EE pos = [ 0.4489 -0.1489  0.5348] | ||e_p|| = 0.061 mm
+[ 6.01s] grasp pose reached | commanded z 0.5349 | actual z 0.5348 | sag 0.05 mm
+[ 6.51s] closing gripper
+t =  7.00 s | EE pos = [ 0.449 -0.149  0.535] | ||e_p|| = 0.146 mm
+[ 7.51s] lifting to [ 0.449 -0.149  0.735]
+t =  8.00 s | EE pos = [ 0.4488 -0.1489  0.5536] | ||e_p|| = 0.546 mm
+t =  9.00 s | EE pos = [ 0.4489 -0.1488  0.7126] | ||e_p|| = 0.083 mm
+[ 9.51s] grasp SUCCEEDED: cube z 0.6249 (199.9 mm above rest)
+[ 9.52s] moving to place-above [0.549 0.15  0.63 ]
+t = 10.00 s | EE pos = [ 0.4541 -0.1333  0.7292] | ||e_p|| = 0.310 mm
+t = 11.00 s | EE pos = [0.5157 0.0519 0.6641] | ||e_p|| = 0.353 mm
+t = 12.00 s | EE pos = [0.5486 0.1501 0.6297] | ||e_p|| = 0.302 mm
+[12.02s] above the patch, descending to place
+[12.02s] descending to place-down [0.5486 0.15   0.5395]
+t = 13.00 s | EE pos = [0.5485 0.15   0.586 ] | ||e_p|| = 0.255 mm
+t = 14.00 s | EE pos = [0.5485 0.15   0.5392] | ||e_p|| = 0.321 mm
+[14.02s] place pose reached | commanded z 0.5395 | actual z 0.5392 | sag 0.30 mm
+[14.02s] opening gripper
+t = 15.00 s | EE pos = [0.5486 0.15   0.5395] | ||e_p|| = 0.000 mm
+[15.02s] retreating to [0.549 0.15  0.63 ]
+t = 16.00 s | EE pos = [0.5486 0.15   0.5832] | ||e_p|| = 0.032 mm
+t = 17.00 s | EE pos = [0.5486 0.15   0.63  ] | ||e_p|| = 0.044 mm
+[17.02s] cube final position: [0.5487 0.1505 0.4249] | patch true centre: [0.55  0.15  0.401]
+[17.02s] place x-y error: 1.36 mm | cube final tilt: 0.000 deg
+[17.02s] task complete, holding
+t = 18.00 s | EE pos = [0.5486 0.15   0.63  ] | ||e_p|| = 0.000 mm

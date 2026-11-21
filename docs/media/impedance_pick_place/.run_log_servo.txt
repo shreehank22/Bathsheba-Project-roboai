@@ -1,0 +1,52 @@
+Initial detection: Detected=True, Centroid=(298, 336)
+Green patch detection: Detected=True, Centroid=(336.29606408916754, 263.08220132358065)
+Green patch position: [0.54857531 0.14999428 0.4015    ]
+Green patch true position: [0.55  0.15  0.401]
+Green patch x-y error: 1.42 mm
+Initial cube position: [ 0.44952826 -0.16920928  0.42660653]
+Pre-grasp position: [ 0.45  -0.169  0.627], Joint angles: [-0.056 -0.245 -0.26  -1.827 -0.062  1.591  0.478]
+Grasp IK error: 0.00 mm
+
+Launching viewer...
+t=0.0s | phase=pregrasp | EE=[0.307 0.    0.59 ]
+t=1.0s | phase=pregrasp | EE=[ 0.333 -0.023  0.6  ]
+t=2.0s | phase=pregrasp | EE=[ 0.417 -0.119  0.621]
+Pre-grasp reached — holding...
+t=3.0s | phase=hold | EE=[ 0.45  -0.169  0.621]
+Moving to observation pose...
+t=4.0s | phase=observe | EE=[ 0.451 -0.169  0.625]
+t=5.0s | phase=observe | EE=[ 0.451 -0.17   0.663]
+Observation pose reached — running wrist detection...
+Wrist cam refined pos : [ 0.4498 -0.149   0.4249]
+Estimated yaw: -0.0 deg
+R_des_grasp:
+[[ 1.  0.  0.]
+ [ 0. -1.  0.]
+ [ 0.  0. -1.]]
+Wrist detection done — descending to refined grasp...
+t=6.0s | phase=descend | EE=[ 0.452 -0.169  0.663]
+t=7.0s | phase=descend | EE=[ 0.453 -0.154  0.554]
+Grasp position reached!
+t=8.0s | phase=grasp | EE=[ 0.45  -0.149  0.53 ]
+Closing gripper...
+t=9.0s | phase=close_gripper | EE=[ 0.45  -0.149  0.53 ]
+Lifting...
+t=10.0s | phase=lift | EE=[ 0.463 -0.155  0.615]
+t=11.0s | phase=lift | EE=[ 0.452 -0.149  0.729]
+Lift complete!
+Moving to place position...
+t=12.0s | phase=move_to_place | EE=[ 0.516 -0.035  0.69 ]
+t=13.0s | phase=move_to_place | EE=[0.55  0.149 0.623]
+Above place position — descending...
+t=14.0s | phase=descend_place | EE=[0.553 0.151 0.586]
+t=15.0s | phase=descend_place | EE=[0.549 0.15  0.533]
+Place position reached!
+t=16.0s | phase=place | EE=[0.549 0.15  0.532]
+Cube released!
+t=17.0s | phase=retreat | EE=[0.552 0.151 0.57 ]
+t=18.0s | phase=retreat | EE=[0.55  0.15  0.623]
+Retreat complete!
+Cube final position: [0.5515 0.1495 0.4249]
+Patch true center: [0.55  0.15  0.401]
+Place x-y error: 1.61 mm
+Task completed — exiting

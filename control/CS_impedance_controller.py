@@ -5,7 +5,7 @@ from planning.fk import fk
 
 
 class CS_Impedance_Controller:
-    def __init__(self,Kp,Kr,Dp,Dr,Kn=None,Dn=None,q_null=None,compensation_passive = False):
+    def __init__(self,Kp,Kr,Dp,Dr,Kn=None,Dn=None,q_null=None,compensation_passive = False,decoupled = False):
         self.Kp = Kp
         self.Kr = Kr
         self.Dp = Dp
@@ -13,6 +13,10 @@ class CS_Impedance_Controller:
         self.Kn = Kn
         self.Dn = Dn
         self.compensation_passive = compensation_passive
+        # decoupled=True shapes the task wrench with a block-diagonal Lambda (translational and
+        # rotational inertia, cross terms dropped), so a pure force at the end effector causes no
+        # steady-state orientation error. The null-space projector keeps the full Lambda.
+        self.decoupled = decoupled
 
         if q_null is not None:
             if Kn is None or Dn is None:
@@ -36,12 +40,19 @@ class CS_Impedance_Controller:
         J = geometric_jacobian(q)
         M_inv = np.linalg.inv(M)
         alpha = 1e-4
-        lambda_m = np.linalg.inv(J @ M_inv @ J.T + alpha * np.eye(6))
+        lambda_inv = J @ M_inv @ J.T + alpha * np.eye(6)
+        lambda_m = np.linalg.inv(lambda_inv)
+        if self.decoupled:
+            lambda_task = np.zeros((6, 6))
+            lambda_task[:3, :3] = np.linalg.inv(lambda_inv[:3, :3])
+            lambda_task[3:, 3:] = np.linalg.inv(lambda_inv[3:, 3:])
+        else:
+            lambda_task = lambda_m
         v = J@dq
         e_p = p_des - p
         e_r = log_SO3(R_des@R.T)
         e_v = v_des - v
-        F = lambda_m @ np.concatenate([self.Kp@e_p + self.Dp@e_v[:3],self.Kr@e_r + self.Dr@e_v[3:]])
+        F = lambda_task @ np.concatenate([self.Kp@e_p + self.Dp@e_v[:3],self.Kr@e_r + self.Dr@e_v[3:]])
         tau = J.T@F + data.qfrc_bias[:n]
 
 

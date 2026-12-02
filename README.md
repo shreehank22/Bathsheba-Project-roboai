@@ -32,7 +32,8 @@ Bathsheba-Project-roboai/
 ├── docs/
 │   ├── error_budget.md
 │   └── media/
-│       └── impedance_pick_place/
+│       ├── impedance_pick_place/
+│       └── impedance_verification/
 ├── envs/
 │   ├── __init__.py
 │   └── reach_env.py
@@ -60,7 +61,10 @@ Bathsheba-Project-roboai/
 │   │   ├── test4_JSImpedance.py
 │   │   ├── test7_nullspace_drift.py
 │   │   ├── test8_pose_tracking.py
-│   │   └── test9_grasp_hold.py
+│   │   ├── test9_grasp_hold.py
+│   │   ├── test11_impedance_verification.py
+│   │   ├── test11_viewer.py
+│   │   └── test12_decoupled_verification.py
 │   └── test_perception/
 │       └── test_pose_estimator.py
 └── utils/
@@ -74,6 +78,8 @@ Bathsheba-Project-roboai/
 Contains robot control logic, including compliant impedance controllers and grasp checks.
 
 `CS_Impedance_Controller` optionally adds null-space posture regulation for the 7-DOF arm. Pass `Kn`, `Dn` (7×7 gain matrices) and `q_null` (7-vector target posture) to the constructor; omitting them gives the original task-space-only behaviour. If `q_null` is given without `Kn` and `Dn`, it raises a `ValueError`. The posture torque is a joint-space PD law, `tau_null = Kn (q_null - q) - Dn dq`, projected as `tau += N^T tau_null`. The projector is `N = I - J_bar J`, with `J_bar = M^-1 J^T Λ` (the dynamically consistent generalised inverse) and `Λ` the damped task-space inertia already used for the impedance wrench. The projection keeps the posture torque from disturbing the end-effector impedance behaviour.
+
+Pass `decoupled=True` to shape the impedance wrench with a block-diagonal Λ (separate translational and rotational inertia) instead of the full Λ. With the full Λ, a pure force at the end effector also tilts it, because Λ couples translation and rotation. With `decoupled=True` the settled orientation error under a pure force is zero, while translation follows the same law as before. The null-space projector keeps the full Λ either way. The default, `False`, is the original behaviour.
 
 ### envs/
 Defines simulation and task environments used for robot interaction experiments.
@@ -207,6 +213,47 @@ Full videos: [default scene (MP4, 18 s)](docs/media/impedance_pick_place/impedan
 ### Pick-and-place error budget
 
 Over 20 randomized cube start poses (x, y and yaw up to ±45°), the impedance pick-and-place pipeline (`run_impedance.py`) succeeded in all 20 trials. Mean place error was 1.08 mm (max 2.30 mm) and grew with the cube's yaw. [docs/error_budget.md](docs/error_budget.md) breaks the error into five measured terms (patch-detection bias, end-effector tracking, in-hand offset, carry drift, release shift) and covers the self-centering and fingertip-pad findings and the open questions.
+
+### Impedance-controller verification
+
+`test11_impedance_verification.py` checks `CS_Impedance_Controller` against predictions made before each run:
+- gravity compensation, and the Jacobian and Λ against MuJoCo's own;
+- the steady state under a force, `K e = −Λ⁻¹ w`;
+- overshoot under light damping;
+- contact with a virtual wall, and circle tracking;
+- stability against the controller's update period;
+- torque limits.
+
+`test12_decoupled_verification.py` runs the same tests with `decoupled=True`. At the suites' default forces (10–40 N), test11 passes 26/26 checks and test12 passes 30/30. To watch any scenario live, run `test11_viewer.py --scenario S` (add `--decoupled` for the decoupled controller). The clips below use a 50 N force, Kp = 100, and a 10 ms controller period.
+
+**Sideways push.** A 50 N push is held from 1 s to 5 s. The hand moves 114 mm and returns exactly to its target when released.
+
+![50 N sideways push under Cartesian impedance control](docs/media/impedance_verification/scenario_S.gif)
+
+**Orientation: full Λ vs decoupled Λ.** With the full Λ, the same push also tilts the hand by 141 mrad. With `decoupled=True` the hand settles at 0.003 mrad of tilt, reaching 12 mrad only while the force is changing. White axes show the commanded orientation and coloured axes the actual hand.
+
+![Orientation held: full Λ vs decoupled Λ](docs/media/impedance_verification/compare_orientation_S.gif)
+
+**The controller's update period decides stability.** Both sides use the same gains (Dp = 300); the left updates every 10 ms and the right every 1 ms. Stability needs roughly Ts·D < 2. At 10 ms (Ts·D ≈ 3) the arm goes unstable before the push even starts and hits its torque limits in 93% of updates. At 1 ms (Ts·D ≈ 0.3) it settles smoothly.
+
+![Controller period decides stability](docs/media/impedance_verification/compare_sample_rate_D300.gif)
+
+**Every scenario.**
+- **A:** a 50 N downward push with light damping. The hand sags 104 mm with a 42% overshoot.
+- **B:** pressed into a 1000 N/m virtual wall. It stops 6.02 mm in, at 6.02 N (6.018 predicted), then tracks a circle at 3.66 mm RMSE (3.68 predicted).
+- **S:** the 50 N sideways push above.
+- **F:** a 50 N forward pull. The hand moves about 63 mm.
+- **D300:** the same gains with 10 ms and 1 ms update periods.
+
+Across the stable scenarios, the most heavily loaded joint reaches 67% of its torque limit.
+
+![Scenarios at their key moments](docs/media/impedance_verification/filmstrip_scenarios.png)
+
+![Hand tilt: full Λ vs decoupled Λ](docs/media/impedance_verification/plot_orientation_full_vs_decoupled.png)
+
+Full videos: [A, downward push (6 s)](docs/media/impedance_verification/scenario_A.mp4), [B, wall and circle (13 s)](docs/media/impedance_verification/scenario_B.mp4), [S, sideways push (9 s)](docs/media/impedance_verification/scenario_S.mp4), [F, forward pull (9 s)](docs/media/impedance_verification/scenario_F.mp4), [D300 at 10 ms (6 s)](docs/media/impedance_verification/scenario_D300-10ms.mp4), [D300 at 1 ms (20 s)](docs/media/impedance_verification/scenario_D300-1ms.mp4). Orientation comparisons for [A](docs/media/impedance_verification/compare_orientation_A.mp4), [S](docs/media/impedance_verification/compare_orientation_S.mp4) and [F](docs/media/impedance_verification/compare_orientation_F.mp4).
+
+[docs/media/impedance_verification/](docs/media/impedance_verification/README.md) lists every media file, the command to regenerate them (`make_media.py`), and the anomalies the renders revealed. One to know: at 50 N, four predictions made once at the home pose miss their 3% tolerance. The arm moves about 110 mm, far enough for Λ to change along the way. The same law evaluated where the arm actually settles still agrees to within 0.04%.
 
 ### Joint-space (JS) impedance control
 

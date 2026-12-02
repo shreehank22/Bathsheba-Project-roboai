@@ -1,0 +1,39 @@
+decoupled (block-diagonal Lambda), Kr = 1000, applied force 50 N
+  U2 note: K e = 1 N/unit mass, but the commanded wrench is Lambda K e = [-1.218  0.108  4.761  0.     0.     0.   ] (force z = 4.761 N)
+  U3 spec D=20, Ts=0.01 note: task-damping part 0.754, null-space part 0.246
+  U3b light D=5, Ts=0.01 note: task-damping part 0.660, null-space part 0.246
+  U4 D=300, Ts=0.01 note: task-damping part 3.366, null-space part 0.246
+  U5 D=300, Ts=0.001 note: task-damping part 0.337, null-space part 0.025
+  A note: slowest oscillatory closed-loop mode s = -2.093 +/- 6.375j (decay 2.09 1/s, 1.01 Hz)
+
+Test                                                                    Prediction                                                 Result                                                                      
+----------------------------------------------------------------------  ---------------------------------------------------------  ----------------------------------------------------------------------  ----
+U0 fk / geometric_jacobian vs MuJoCo 'hand'                             ~0 (<1e-6)                                                 3.5e-08                                                                 PASS
+U1 at q_d, rest: ||tau - qfrc_bias||                                    ~0 (<1e-10)                                                0.0e+00                                                                 PASS
+U1b qfrc_bias vs sum m_i J_com,i^T g                                    ~0 (<1e-8)                                                 3.8e-15                                                                 PASS
+U2 x_d +1 cm z: (tau - b) vs J^T Lambda K e                             [ 0.0331 -1.7745  0.043   2.2175  0.0115  0.2887 -0.    ]  [ 0.0331 -1.7745  0.043   2.2175  0.0115  0.2887 -0.    ]  (err 9.8e-16)  PASS
+U2c mj_applyFT(f=[0,0,-2]) vs J^T [f;0]                                 [ 0.      0.6138 -0.     -0.944   0.     -0.176  -0.    ]  err 1.0e-15                                                             PASS
+U3 spec D=20, Ts=0.01: Ts*max eig(M^-1 Bc), ZOH rho                     stable: <2, rho<1                                          0.754, rho=0.9857                                                       PASS
+U3b light D=5, Ts=0.01: Ts*max eig(M^-1 Bc), ZOH rho                    stable: <2, rho<1                                          0.660, rho=0.9857                                                       PASS
+U4 D=300, Ts=0.01: Ts*max eig(M^-1 Bc), ZOH rho                         unstable: >2, rho>1                                        3.367, rho=2.3560                                                       PASS
+U5 D=300, Ts=0.001: Ts*max eig(M^-1 Bc), ZOH rho                        stable: <2, rho<1                                          0.337, rho=0.9997                                                       PASS
+A steady state p - p_d [mm], K e = -Lambda^-1(q_home) w                 [ -16.342    2.36  -109.249]                               [ -27.011    1.576 -110.13 ]  (9.71% off)                               FAIL
+A steady-state rotation [mrad] (coupling via Lambda^-1)                 [0. 0. 0.]                                                 [0.   0.02 0.  ]                                                        PASS
+A orientation: peak transient |e_r| [mrad]                              reported                                                   peak 25.94 mrad, settled 0.015 mrad                                     INFO
+A orientation held at steady state (pure force)                         settled |e_r| < 0.1 mrad                                   0.0153 mrad                                                             PASS
+A same relation at the settled q (6D, exact law check)                  <0.1% off                                                  0.0345% off                                                             PASS
+A transient z: overshoot / peak time (lightly damped, D=5)              23.8% / 0.396 s (lin. model; ideal zeta=0.25: 44.4%)       25.1% / 0.400 s                                                         PASS
+S 50 N sideways (+y): deflection [mm] vs prediction at q_home           [  1.1 116.2  -2.4]                                        [-11.4 114.5   1.7]  (11.4% off: Lambda changes over the motion)        INFO
+S same relation at the settled q (6D, exact law check)                  <0.1% off                                                  0.0102% off, rotation 0 mrad                                            PASS
+S after release: back on target at t = 9 s                              |e_p| < 0.5 mm, |e_r| < 1 mrad                             |e_p| = 0.000 mm, |e_r| = 0.000 mrad                                    PASS
+S orientation: peak transient |e_r| [mrad]                              reported                                                   peak 12.16 mrad, settled 0.003 mrad                                     INFO
+S orientation held at steady state (pure force)                         settled |e_r| < 0.1 mrad                                   0.0031 mrad                                                             PASS
+S torque: max |tau_j| / limit                                           below limits, 0% saturation                                worst 39.1% of limit (joint 5), sat 0.0%                                PASS
+F 50 N forward pull (+x, away from the base): deflection [mm] vs prediction at q_home  [64.   1.1 16.3]                                           [67.1  1.1 17.8]  (5.2% off: Lambda changes over the motion)            INFO
+F same relation at the settled q (6D, exact law check)                  <0.1% off                                                  0.0434% off, rotation 0 mrad                                            PASS
+F after release: back on target at t = 9 s                              |e_p| < 0.5 mm, |e_r| < 1 mrad                             |e_p| = 0.000 mm, |e_r| = 0.000 mrad                                    PASS
+F orientation: peak transient |e_r| [mrad]                              reported                                                   peak 12.54 mrad, settled 0.012 mrad                                     INFO
+F orientation held at steady state (pure force)                         settled |e_r| < 0.1 mrad                                   0.0120 mrad                                                             PASS
+F torque: max |tau_j| / limit                                           below limits, 0% saturation                                worst 28.5% of limit (joint 2), sat 0.0%                                PASS
+
+21/22 checks passed (5 informational rows)

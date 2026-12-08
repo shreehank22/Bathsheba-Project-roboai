@@ -43,6 +43,31 @@ def geometric_jacobian(q):
         J[3:6,i] = z_prev
     return J
 
+def jacobian_dot(q,q_dot):
+    frames = fk_all_frames(q)
+    p_ee = frames[-1][:3,3]
+    J_dot = np.zeros((6,7))
+    z0 = np.array([0,0,1], dtype=np.float64)
+    p0 = np.zeros(3)
+    J = geometric_jacobian(q)
+    for i in range(7):
+        z_prev = z0 if i == 0 else frames[i-1][:3,2]
+        p_prev = p0 if i == 0 else frames[i-1][:3,3]
+        r = p_ee - p_prev
+        p_dot_prev = np.zeros(3)
+        omega_prev = np.zeros(3)
+        for j in range(i):
+            z_j = z0 if j == 0 else frames[j-1][:3,2]
+            p_j = p0 if j == 0 else frames[j-1][:3,3]
+            r_j = p_prev - p_j
+            p_dot_prev += np.cross(z_j, r_j) * q_dot[j]
+            omega_prev += z_j * q_dot[j]
+        z_dot = np.cross(omega_prev, z_prev)
+        p_dot_ee = J[:3,:] @ q_dot
+        J_dot[:3,i] = np.cross(z_dot, r) + np.cross(z_prev, p_dot_ee - p_dot_prev)
+        J_dot[3:6,i] = z_dot
+    return J_dot
+
 def dls_ik(q0, p_des, R_des, k=1.0, lambda_max=0.01,
            epsilon=0.05, max_iter=400, tol=1e-6):
     q = q0.copy()

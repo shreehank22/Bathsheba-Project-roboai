@@ -1,18 +1,20 @@
 """
 Verification of AdmittanceController (Bonus Task 2, admittance control).
 
-Outer loop (admittance model, semi-implicit Euler at Ts, f held over the sample):
+Outer loop (admittance model, f held over the sample, integrated exactly with pdd_c held over Ts):
 
     pdd_c,k   = pdd_d,k + Md^-1 (f_k - Dd (pd_c,k - pd_d,k) - Kd (p_c,k - p_d,k))
     pd_c,k+1  = pd_c,k + Ts pdd_c,k
-    p_c,k+1   = p_c,k  + Ts pd_c,k+1
+    p_c,k+1   = p_c,k  + Ts pd_c,k + Ts^2 pdd_c,k / 2
 
 Inner loop: WorkspaceController tracking x_c = (p_c, R_d), xd_c = [pd_c; 0], xdd_c = [pdd_c; 0],
 with the measured force cancelled (-J^T [f; 0]) when cancel_force=True.
 
 With Md = I, Dd = 20 I, Kd = 100 I the model is critically damped (omega_n = 10 rad/s). In
-xi = p_c - p_d and constant p_d, one Euler step is xi_k+1 = A xi_k with characteristic polynomial
-    z^2 - (2 - Ts Dd/Md - Ts^2 Kd/Md) z + (1 - Ts Dd/Md) = 0  ->  z = 0.927, 0.863 at Ts = 0.01.
+xi = p_c - p_d and constant p_d, one step is xi_k+1 = A xi_k with characteristic polynomial
+    z^2 - (2 - Ts Dd/Md - Ts^2 Kd/(2 Md)) z + (1 - Ts Dd/Md + Ts^2 Kd/(2 Md)) = 0
+                                                   ->  z = 0.920, 0.875 at Ts = 0.01
+(semi-implicit Euler, p_c,k+1 = p_c,k + Ts pd_c,k+1, gave 0.927, 0.863; continuous: 0.905 double).
 
 1. Unit checks (no time stepping of the robot):
    A0  constructor guard (Ts <= 0) and initial_state (copy of p0, zero velocity)
@@ -31,16 +33,16 @@ xi = p_c - p_d and constant p_d, one Euler step is xi_k+1 = A xi_k with characte
      SA-ss     settled push, cancellation on: J^T Lambda K_P e = 0 at equilibrium, so e = 0 and
                p - p_d = p_c - p_d = Kd^-1 f = (0, 0, -0.020) m (exact; mean over 4.5-6 s)
      SA-track  max |p(t_k) - p_c,k| at the sample instants, the error the inner loop sees (bound
-               0.5 mm). Measured 0.26 mm at t = 2.06 s. Cause: semi-implicit Euler advances
-               p_c by Ts pd_c + Ts^2 pdd_c per sample, while the feedforward (pd_c, pdd_c) the inner
-               loop gets moves it by Ts pd_c + Ts^2 pdd_c / 2, so the reference leads its own
-               feedforward by Ts^2 pdd_c / 2 (0.1 mm per sample right after the push edge) and the
-               K_P feedback catches up. A sampled-data model of the ideal inner loop fed the logged
-               sequence gives 0.29 mm at the same time (INFO row).
+               0.1 mm). The exact update advances p_c by Ts pd_c + Ts^2 pdd_c / 2, which is exactly
+               where the held feedforward (pd_c, pdd_c) takes an ideal plant, so the sampled-data
+               model of the ideal inner loop predicts 0 (INFO row); what remains is the plant
+               not being a double integrator over the hold (Lambda, Jdot dq change within 10 ms).
+               Measured 0.026 mm at 2.06 s. (Semi-implicit Euler moved p_c by Ts pd_c + Ts^2 pdd_c,
+               leading its own feedforward by Ts^2 pdd_c / 2, and gave 0.26 mm.)
      SA-leak   cancellation off: e_ss = -K_P^-1 Lambda^-1 [f; 0], with Lambda at the settled q,
                i.e. p - p_c ~ -1.09 mm in z plus a small tilt
      SA-tilt   cancellation on: a pure force must not tilt the hand (bound)
-     SA-rel    after release, xi decays with root 0.927 per sample: |p - p_d|(10 s) < 1 um
+     SA-rel    after release, xi decays with root 0.920 per sample: |p - p_d|(10 s) < 1 um
    Scenario B (wall): the W2 circle (c = p0 - (0.05, 0, 0), r = 0.05 m, 5 s, two laps) as p_d,
    with a one-sided spring wall y = c_y + 0.03, k_e = 1000 N/m, acting on the hand p (the desired
    path goes d = 20 mm in). With delta = y_c - s, u = y_d - s and the hand on p_c, in contact
@@ -51,10 +53,12 @@ xi = p_c - p_d and constant p_d, one Euler step is xi_k+1 = A xi_k with characte
    pulls back). The stiffness-only Kd d/(Kd + k_e) = 1.818 mm misses the Dd u' term.
      SB-start  p_c vs replay with f = 0 up to the first contact (exact)
      SB-pc     p_c vs replay fed the sampled forces, whole run (exact)
-     SB lap n  peak penetration and peak |f_y| vs quasi-steady (5%); contact interval (+/- 30 ms)
+     SB lap n  peak penetration and peak |f_y| vs quasi-steady (5%), judged from 0.3 s after
+               entry (the entry ringing decays as exp(-zeta_c omega_c t) = exp(-10 t)); the
+               ringing peak itself is INFO against the ideal replay; contact interval (+/- 30 ms)
      SB-repeat lap 2 peak = lap 1 peak (1%)
      SB-replay ideal replay with the wall at its own p_c, reported against the measurement (INFO)
-     SB-free   RMSE |p_d - p| over 7.5-10 s < 0.2 mm (outer Euler bias alone: 0.079 mm)
+     SB-free   RMSE |p_d - p| over 7.5-10 s < 0.2 mm (ideal replay p_c - p_d reported alongside)
      SB-tilt, sigma_min
 
 Run:  python scripts/test_control_planning/test14_admittance_verification.py [--show]
@@ -97,7 +101,7 @@ PUSH_ON, PUSH_OFF = 2.0, 6.0            # Scenario A push interval [s]
 SA_T = 10.0
 SA_SETTLED = (4.5, 6.0)                 # window where the push has settled
 SA_TOL_SS = 1e-6                        # [m] exact equilibrium
-SA_TRACK_BOUND = 5e-4                   # [m]
+SA_TRACK_BOUND = 1e-4                   # [m]
 SA_LEAK_TOL = 0.02                      # relative, against Lambda at the settled q
 SB_T = 10.0                             # two laps of the circle
 SB_R, SB_PERIOD = t13.CIRCLE_R, t13.CIRCLE_PERIOD
@@ -106,6 +110,7 @@ SB_WALL = 0.03                          # wall plane y = c_y + SB_WALL; desired 
 SB_PEN_TOL = 0.05                       # relative, peak penetration / force vs quasi-steady
 SB_WINDOW_TOL = 0.03                    # [s] contact entry / exit, 3 samples
 SB_REPEAT_TOL = 0.01                    # relative, lap 2 vs lap 1
+SB_RING_SKIP = 0.3                      # [s] after entry, exp(-10 * 0.3) = 5% ringing left
 SB_FREE_WINDOW = (7.5, 10.0)
 SB_FREE_BOUND = 2e-4                    # [m]
 
@@ -132,8 +137,9 @@ def make_admittance(inner=None, Ts=TS):
 
 
 def predicted_roots(Ts=TS):
-    """Roots of the one-step characteristic polynomial of the semi-implicit Euler update."""
-    return np.sort(np.abs(np.roots([1.0, -(2 - Ts*DD/MD - Ts**2*KD/MD), 1 - Ts*DD/MD])))[::-1]
+    """Roots of the one-step characteristic polynomial of the exact (pdd_c held over Ts) update."""
+    return np.sort(np.abs(np.roots([1.0, -(2 - Ts*DD/MD - 0.5*Ts**2*KD/MD),
+                                    1 - Ts*DD/MD + 0.5*Ts**2*KD/MD])))[::-1]
 
 
 def step_response(adm, f, n_steps, p_d=np.zeros(3)):
@@ -200,7 +206,7 @@ def unit_checks():
     disc = xi[np.round(s/TS).astype(int), 2]
     record("A3 info: xi_z at 0.1/0.3/0.5 s, continuous", "mm",
            "  ".join(f"{c*1e3:.2f}" for c in cont), None)
-    record("A3 info: xi_z at 0.1/0.3/0.5 s, Euler at Ts", "mm (faster start, slower tail)",
+    record("A3 info: xi_z at 0.1/0.3/0.5 s, discrete at Ts", "mm (slightly ahead of continuous)",
            "  ".join(f"{d*1e3:.2f}" for d in disc), None)
 
     # A4 / A5: wiring into the inner loop, with and without force cancellation
@@ -345,8 +351,8 @@ def scenario_a(cancel):
         record("SA-track max |p(t_k) - p_c,k| at the sample instants", f"< {SA_TRACK_BOUND*1e3:.1f} mm",
                f"{d[i_pk]*1e3:.4f} mm at t = {log['t'][s][i_pk]:.2f} s", d[i_pk] < SA_TRACK_BOUND)
         m = np.linalg.norm(inner_sampled_model(log), axis=1)
-        record("SA-track info: sampled-data inner-loop model (Euler p_c leads its feedforward)",
-               "same mechanism", f"{m.max()*1e3:.4f} mm at t = {log['t'][s][np.argmax(m)]:.2f} s", None)
+        record("SA-track info: sampled-data model of the ideal inner loop",
+               "0 (p_c = feedforward path)", f"{m.max()*1e3:.4f} mm at t = {log['t'][s][np.argmax(m)]:.2f} s", None)
 
         er = np.linalg.norm(log['e_r'], axis=1).max()
         record("SA-tilt max |e_r| (pure force, cancellation on)", "< 1 mrad", f"{er*1e3:.4f} mrad", er < 1e-3)
@@ -436,23 +442,28 @@ def scenario_b():
     # contact physics, per lap
     record("SB info: contact mode omega_c = sqrt((Kd+k_e)/Md), zeta_c = Dd/(2 sqrt(Md(Kd+k_e)))",
            "underdamped", f"{pred['omega_c']:.1f} rad/s, zeta {pred['zeta_c']:.2f}", None)
+    # idealized world p = p_c: how much the inner loop (20 rad/s < omega_c) shifts the contact
+    pc_ideal, f_ideal = replay_outer(log, circle.evaluate, wall=wall)
+    d_ideal = pc_ideal[:, 1] - wall['s']
+
     laps = []
     for lap in range(2):
         t_off = lap*SB_PERIOD
         w = window(log, t_off, t_off + SB_PERIOD)
-        d = np.where(w, log['delta'], -np.inf)
-        i_pk = np.argmax(d)
-        fy = np.abs(log['f_ext'][w, 1]).max()
         in_c = np.flatnonzero(w & (log['delta'] > 0))
         t_in, t_out = log['t'][in_c[0]], log['t'][in_c[-1]]
+        wq = w & (log['t'] >= t_in + SB_RING_SKIP)          # quasi-steady part of the contact
+        d = np.where(wq, log['delta'], -np.inf)
+        i_pk = np.argmax(d)
+        fy = np.abs(log['f_ext'][wq, 1]).max()
         laps.append(d[i_pk])
         tag = f"SB lap {lap + 1}"
         e = abs(d[i_pk] - pred['delta_max'])/pred['delta_max']
-        record(f"{tag} peak penetration y - s (quasi-steady)",
+        record(f"{tag} peak penetration y - s from entry + {SB_RING_SKIP:g} s (quasi-steady)",
                f"{pred['delta_max']*1e3:.3f} mm at {pred['t_peak'] + t_off:.2f} s +/- {SB_PEN_TOL*100:.0f}%",
                f"{d[i_pk]*1e3:.3f} mm at {log['t'][i_pk]:.2f} s ({e*100:+.1f}%)", e < SB_PEN_TOL)
         e = abs(fy - SB_KE*pred['delta_max'])/(SB_KE*pred['delta_max'])
-        record(f"{tag} peak wall force |f_y|", f"{SB_KE*pred['delta_max']:.3f} N +/- {SB_PEN_TOL*100:.0f}%",
+        record(f"{tag} peak wall force |f_y| from entry + {SB_RING_SKIP:g} s", f"{SB_KE*pred['delta_max']:.3f} N +/- {SB_PEN_TOL*100:.0f}%",
                f"{fy:.3f} N ({e*100:+.1f}%)", e < SB_PEN_TOL)
         ok = abs(t_in - pred['t_in'] - t_off) <= SB_WINDOW_TOL and abs(t_out - pred['t_out'] - t_off) <= SB_WINDOW_TOL
         record(f"{tag} contact interval (exit early: damper pulls back)",
@@ -461,9 +472,10 @@ def scenario_b():
         c = in_c[(log['t'][in_c] < t_in + 0.15)]
         dc = log['delta'][c]
         j = np.flatnonzero((dc[1:-1] > dc[:-2]) & (dc[1:-1] >= dc[2:]))
+        ring = (t_k >= t_in) & (t_k < t_in + 0.15)
         if len(j):
             record(f"{tag} info: entry ringing peak (excess entry speed excites omega_c)",
-                   "~1.7 mm at entry + 0.06 s (outer model)",
+                   f"{d_ideal[ring].max()*1e3:.3f} mm at {t_k[ring][np.argmax(d_ideal[ring])]:.2f} s (ideal replay)",
                    f"{dc[j[0] + 1]*1e3:.3f} mm at {log['t'][c][j[0] + 1]:.3f} s", None)
     e = abs(laps[1] - laps[0])/laps[0]
     record("SB-repeat lap 2 peak penetration vs lap 1", f"equal +/- {SB_REPEAT_TOL*100:.0f}%",
@@ -471,9 +483,6 @@ def scenario_b():
     record("SB-naive info: stiffness-only Kd d/(Kd + k_e) (misses Dd u')", "mm",
            f"{pred['delta_naive']*1e3:.3f} mm vs measured {max(laps)*1e3:.3f} mm", None)
 
-    # idealized world p = p_c: how much the inner loop (20 rad/s < omega_c) shifts the contact
-    pc_ideal, f_ideal = replay_outer(log, circle.evaluate, wall=wall)
-    d_ideal = pc_ideal[:, 1] - wall['s']
     d_meas = log['delta'][::n_hold]
     i_d = np.argmax(np.abs(np.maximum(d_meas, 0) - np.maximum(d_ideal, 0)))
     record("SB-replay info: ideal replay (wall at own p_c): peak penetration", "outer model only",
@@ -482,7 +491,7 @@ def scenario_b():
            f"{abs(max(d_meas[i_d], 0) - max(d_ideal[i_d], 0))*1e3:.3f} mm at {t_k[i_d]:.2f} s", None)
     log['d_ideal'], log['t_k'] = d_ideal, t_k
 
-    # free motion after the second contact: Euler bias of the outer model + inner tracking
+    # free motion after the second contact: discretization bias of the outer model + inner tracking
     r = rmse(log['t'], log['p_des'], log['p'], *SB_FREE_WINDOW)
     log['rmse'] = r
     record(f"SB-free RMSE |p_d - p| over {SB_FREE_WINDOW[0]:g}-{SB_FREE_WINDOW[1]:g} s",
@@ -491,8 +500,9 @@ def scenario_b():
     pd_k = np.array([circle.evaluate(ti)[0] for ti in t_k[wk]])
     r_c = np.sqrt(np.mean(np.sum((pc_log[wk] - pd_k)**2, axis=1)))
     r_i = np.sqrt(np.mean(np.sum((log['p'][::n_hold][wk] - pc_log[wk])**2, axis=1)))
-    record("SB-free info: RMSE split at the sample instants, |p_c - p_d| (Euler bias) and |p - p_c|",
-           "outer model predicts 0.079 mm", f"{r_c*1e3:.4f} mm and {r_i*1e3:.4f} mm (partly cancel)", None)
+    r_ideal = np.sqrt(np.mean(np.sum((pc_ideal[wk] - pd_k)**2, axis=1)))
+    record("SB-free info: RMSE split at the sample instants, |p_c - p_d| and |p - p_c|",
+           f"ideal replay |p_c - p_d|: {r_ideal*1e3:.4f} mm", f"{r_c*1e3:.4f} mm and {r_i*1e3:.4f} mm", None)
     er = np.linalg.norm(log['e_r'], axis=1).max()
     record("SB-tilt max |e_r|", "< 1 mrad", f"{er*1e3:.4f} mrad", er < 1e-3)
     s_min = log['sigma_min'].min()

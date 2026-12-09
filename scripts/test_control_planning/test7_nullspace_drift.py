@@ -54,7 +54,7 @@ data.qpos[:N_ARM] = q_home
 mujoco.mj_forward(model, data)
 
 link4_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'link4')
-force = np.array([0, 20.0, 0, 0, 0, 0])
+force = np.array([0.0, 0.0, 0, 0, 0, 0])
 t_start = 1.0
 t_end = 1.5
 TOTAL_TIME = 4.0

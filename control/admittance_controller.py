@@ -36,7 +36,7 @@ class AdmittanceController:
         pddot_ck = a_d + self.Md_inv@(f_ext-self.Dd@(dx) - self.Kd@(x))
 
         vc_next = vc + pddot_ck*self.Ts
-        pc_next = pc + vc_next*self.Ts
+        pc_next = pc + vc*self.Ts + 0.5*pddot_ck*self.Ts**2
 
 
         return (pc_next, vc_next), pc, vc, pddot_ck

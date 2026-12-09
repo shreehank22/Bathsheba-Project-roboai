@@ -11,6 +11,7 @@ A robotics project focused on 7-DOF manipulator control, planning, and perceptio
 - Custom kinematic stack for 7-DOF manipulators
 - Verified inverse kinematics (IK) solvers
 - Impedance control architectures for compliant manipulation
+- Workspace (task-space computed-torque) control and admittance control, with prediction-based verification
 - Perception pipeline for pose estimation and camera-based object detection
 - Simulation and trajectory planning support for robotic tasks
 
@@ -26,16 +27,20 @@ Bathsheba-Project-roboai/
 │   └── scene_pick.xml
 ├── control/
 │   ├── __init__.py
+│   ├── admittance_controller.py
 │   ├── CS_impedance_controller.py
 │   ├── grasp_check.py
-│   └── JS_impedance_controller.py
+│   ├── JS_impedance_controller.py
+│   └── workspace_controller.py
 ├── docs/
 │   ├── error_budget.md
 │   └── media/
 │       ├── impedance_pick_place/
-│       └── impedance_verification/
+│       ├── impedance_verification/
+│       └── workspace_admittance/
 ├── envs/
 │   ├── __init__.py
+│   ├── interaction_scene.py
 │   └── reach_env.py
 ├── perception/
 │   ├── __init__.py
@@ -45,6 +50,7 @@ Bathsheba-Project-roboai/
 ├── planning/
 │   ├── __init__.py
 │   ├── cartesian_trajectory.py
+│   ├── circle_trajectory.py
 │   ├── fk.py
 │   ├── ik.py
 │   └── trajectory.py
@@ -64,7 +70,10 @@ Bathsheba-Project-roboai/
 │   │   ├── test9_grasp_hold.py
 │   │   ├── test11_impedance_verification.py
 │   │   ├── test11_viewer.py
-│   │   └── test12_decoupled_verification.py
+│   │   ├── test12_decoupled_verification.py
+│   │   ├── test13_workspace_verification.py
+│   │   ├── test14_admittance_verification.py
+│   │   └── test15_interaction_viewer.py
 │   └── test_perception/
 │       └── test_pose_estimator.py
 └── utils/
@@ -81,8 +90,14 @@ Contains robot control logic, including compliant impedance controllers and gras
 
 Pass `decoupled=True` to shape the impedance wrench with a block-diagonal Λ (separate translational and rotational inertia) instead of the full Λ. With the full Λ, a pure force at the end effector also tilts it, because Λ couples translation and rotation. With `decoupled=True` the settled orientation error under a pure force is zero, while translation follows the same law as before. The null-space projector keeps the full Λ either way. The default, `False`, is the original behaviour.
 
+`WorkspaceController` (`workspace_controller.py`) is task-space computed-torque control of the hand pose: `τ = Jᵀ[Λ(a − J̇q̇) − f_ext] + h + Nᵀτ₀`, with `a = ẍ_d + K_D ė + K_P e`. The pose error is `e = [p_d − p; log(R_d Rᵀ)]`, `Λ = (J M⁻¹ Jᵀ)⁻¹`, and `h` holds the Coriolis, gravity and (optionally) passive terms. `J̇q̇` comes from the analytic `jacobian_dot` in `planning/ik.py`. The closed loop is `ë + K_D ė + K_P e = 0`. The optional posture term `τ₀ = Kn (q_null − q) − Dn q̇` is projected through `Nᵀ`, as in the impedance controller. Passing `f_ext` cancels a measured hand force.
+
+`AdmittanceController` (`admittance_controller.py`) wraps a `WorkspaceController`. Its outer model `Md(p̈_c − p̈_d) + Dd(ṗ_c − ṗ_d) + Kd(p_c − p_d) = f_ext` turns the measured force into a compliant reference `p_c`. The inner loop then tracks `p_c`, cancelling the force unless `cancel_force=False`. The model is integrated exactly over each sample, with the acceleration held, so `p_c` moves exactly where the inner loop's feedforward takes the hand. The model state `(p_c, ṗ_c)` is passed in and returned on every call, with no hidden state.
+
 ### envs/
 Defines simulation and task environments used for robot interaction experiments.
+
+`interaction_scene.py` is the closed-loop harness for the workspace and admittance tests. It turns the Panda's servos into pure torque inputs and runs any controller callback under a zero-order hold (Ts = 10 ms over 1 ms physics). It applies external pushes and a one-sided spring wall to the hand at every physics step, and logs every step.
 
 ### perception/
 Camera utilities for the pick-and-place pipeline:
@@ -254,6 +269,48 @@ Across the stable scenarios, the most heavily loaded joint reaches 67% of its to
 Full videos: [A, downward push (6 s)](docs/media/impedance_verification/scenario_A.mp4), [B, wall and circle (13 s)](docs/media/impedance_verification/scenario_B.mp4), [S, sideways push (9 s)](docs/media/impedance_verification/scenario_S.mp4), [F, forward pull (9 s)](docs/media/impedance_verification/scenario_F.mp4), [D300 at 10 ms (6 s)](docs/media/impedance_verification/scenario_D300-10ms.mp4), [D300 at 1 ms (20 s)](docs/media/impedance_verification/scenario_D300-1ms.mp4). Orientation comparisons for [A](docs/media/impedance_verification/compare_orientation_A.mp4), [S](docs/media/impedance_verification/compare_orientation_S.mp4) and [F](docs/media/impedance_verification/compare_orientation_F.mp4).
 
 [docs/media/impedance_verification/](docs/media/impedance_verification/README.md) lists every media file, the command to regenerate them (`make_media.py`), and the anomalies the renders revealed. One to know: at 50 N, four predictions made once at the home pose miss their 3% tolerance. The arm moves about 110 mm, far enough for Λ to change along the way. The same law evaluated where the arm actually settles still agrees to within 0.04%.
+
+### Workspace and admittance control
+
+Both controllers are verified against predictions made before each run:
+- `test13_workspace_verification.py` passes 25/25 checks.
+- `test14_admittance_verification.py` passes 29/29 checks.
+
+Each suite starts with exact unit identities, checked against MuJoCo's own Jacobian, `J̇`, mass matrix and `mj_applyFT`. It then runs closed-loop scenarios in `envs/interaction_scene.py`. Where the 10 ms hold matters, the predictions use a sampled-data model of the ideal loop. To watch any scenario live, run `test15_interaction_viewer.py --scenario SB`. The NS scenario also takes `--mode mouse`, so you can push the arm yourself. The clips below use larger forces than the tests, so the motion is visible. Everything scales linearly.
+
+**Circle tracking (workspace control).** The 5 cm circle, two laps. The start-up lag peaks at 2.14 mm (2.16 mm predicted), and tracking settles at 0.043 mm RMSE. Without `ẍ_d` or `J̇q̇` it would be about 0.8 mm.
+
+![Workspace control: circle tracking](docs/media/workspace_admittance/W2.gif)
+
+**Elbow pushed, hand held (null space).** The 7-DOF arm has one redundant degree of freedom, the elbow swinging about the shoulder–wrist line. A 30 N push on the elbow swings it 85 mm, resisted only by the posture term (Kn = 10). The push is not purely in the null space, though. The hand settles 8.2 mm off target, tilted 91 mrad, matching `K_P⁻¹ J M⁻¹ J_eᵀ f` to within 2%.
+
+![Elbow pushed, hand held](docs/media/workspace_admittance/NS.gif)
+
+**Admittance under a push.** A 10 N push down gives exactly the commanded compliance, F/Kd = 100.00 mm. The hand stays on the admittance reference `p_c` and does not tilt. With force cancellation off, the inner loop leaks the force: the hand sinks 5.45 mm further and tilts 15.5 mrad. Both match `K_P⁻¹ Λ⁻¹ [f; 0]` at the settled pose.
+
+![Admittance push](docs/media/workspace_admittance/SA.gif)
+
+**Admittance against a wall.** The desired circle goes 20 mm into a 1000 N/m wall, and the hand slides along its face instead. Peak penetration is 1.893 mm at 1.893 N. The quasi-steady formula that includes the damping term `Dd·u̇` predicts 1.890 mm. The stiffness-only estimate, `Kd·d / (Kd + k_e)`, gives 1.818 mm. The damping also pulls the hand off the wall early, at 1.82 s rather than 1.99 s.
+
+![Admittance against a wall](docs/media/workspace_admittance/SB.gif)
+
+| Check | Prediction | Measured |
+|---|---|---|
+| W1, 1 cm step: error at 0.1 / 0.3 / 0.5 s (sampled-data) | 72.0 / 18.8 / 3.9 % of e₀ | 71.9 / 18.7 / 3.8 % |
+| W2, circle: RMSE over 5–10 s | < 0.1 mm | 0.043 mm |
+| SA, 2 N push: settled `p − p_d` | Kd⁻¹ f = −20.000 mm | −20.000 mm (error < 0.01 µm) |
+| SA, inner-loop tracking at the sample instants | ≈ 0 (sampled-data model) | 0.026 mm |
+| SA, no cancellation: leak `p − p_c` | (−0.184, 0.023, −1.096) mm | identical (0.00%) |
+| SB, wall: peak penetration | 1.890 mm ± 5% | 1.893 mm |
+| SB, wall: contact interval, lap 1 | 0.51 – 1.80 s | 0.516 – 1.817 s |
+
+None of the runs saturated torque.
+
+The admittance model's discretization showed up in testing. With semi-implicit Euler, `p_c` moved `T_s² p̈_c` per sample, while the inner loop's feedforward only accounts for `½ T_s² p̈_c`. The reference therefore led its own feedforward and left 0.26 mm of tracking error after each push edge. Integrating exactly cut this to 0.026 mm.
+
+![Scenarios at their key moments](docs/media/workspace_admittance/filmstrip_scenarios.png)
+
+Verification plots: [workspace](assets/test13_workspace_verification.png), [admittance push](assets/test14_admittance_verification.png), [admittance wall](assets/test14b_admittance_wall.png). Full videos: [W1, step](docs/media/workspace_admittance/W1.mp4), [W2, circle](docs/media/workspace_admittance/W2.mp4), [NS, elbow push](docs/media/workspace_admittance/NS.mp4), [SA, push](docs/media/workspace_admittance/SA.mp4), [SA-nc, no cancellation](docs/media/workspace_admittance/SA-nc.mp4), [SB, wall](docs/media/workspace_admittance/SB.mp4). [docs/media/workspace_admittance/](docs/media/workspace_admittance/README.md) lists every media file and the command to regenerate them (`make_media.py`).
 
 ### Joint-space (JS) impedance control
 

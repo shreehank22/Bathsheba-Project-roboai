@@ -57,7 +57,7 @@ link4_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'link4')
 force = np.array([0.0, 0.0, 0, 0, 0, 0])
 t_start = 1.0
 t_end = 1.5
-TOTAL_TIME = 4.0
+TOTAL_TIME = 15.0
 q_log,t_log,e_p_log,e_r_log = [], [], [], []
 
 

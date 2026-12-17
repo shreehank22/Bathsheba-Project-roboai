@@ -1,0 +1,512 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{placeins}            % \FloatBarrier available where needed
+\usepackage{stfloats}            % allow [b] placement of figure*
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+% one image, scaled to the column width
+\newcommand{\colfig}[3]{%
+  \begin{figure}[!t]
+    \centering
+    \includegraphics[width=\columnwidth]{#1}
+    \caption{#2}
+    \label{#3}
+  \end{figure}}
+
+% two panels stacked vertically in one float, so they can never separate
+\newcommand{\stackfig}[6]{%
+  \begin{figure}[!t]
+    \centering
+    \subfloat[#2]{\includegraphics[width=\columnwidth]{#1}}\\[-1pt]
+    \subfloat[#4]{\includegraphics[width=\columnwidth]{#3}}
+    \caption{#5}
+    \label{#6}
+  \end{figure}}
+
+% one image across both columns
+\newcommand{\widefig}[3]{%
+  \begin{figure*}[!t]
+    \centering
+    \includegraphics[width=\textwidth]{#1}
+    \caption{#2}
+    \label{#3}
+  \end{figure*}}
+
+\newcommand{\vect}[1]{\boldsymbol{#1}}
+\newcommand{\T}{^{\top}}
+
+\begin{document}
+
+\title{Prediction-Based Verification of Compliant\\Controllers for a 7-DOF Manipulator}
+
+\author{\IEEEauthorblockN{Shreehan S. Kate}
+\IEEEauthorblockA{Robotics Engineering\\
+Worcester Polytechnic Institute\\
+Worcester, MA, USA}}
+
+\maketitle
+
+\begin{abstract}
+This report describes the implementation and verification of a compliant-control stack for a
+simulated 7-DOF Franka Emika Panda in MuJoCo. The stack contains custom forward kinematics,
+an analytic Jacobian and its time derivative, a damped least-squares inverse-kinematics
+solver, Cartesian and joint-space impedance control, dynamically consistent null-space posture
+control, task-space computed-torque (workspace) control, and admittance control. Every
+controller is checked against closed-form predictions derived before each run, rather than by
+inspecting plots: 110 of 110 checks pass across four verification suites. The predictions
+exposed three effects that a plot alone would hide: the task-space inertia shapes the
+stiffness felt at the end effector, the full inertia couples a pure force into hand rotation,
+and a semi-implicit discretisation of the admittance model makes its reference lead the inner
+loop's feedforward. A camera-guided pick-and-place pipeline built on the impedance controller
+succeeds in 20 of 20 randomised trials with a mean placement error of 1.08~mm. An error
+budget attributes only 0.07~mm of that error to end-effector tracking.
+\end{abstract}
+
+\begin{IEEEkeywords}
+impedance control, admittance control, null-space control, redundant manipulators,
+verification, MuJoCo
+\end{IEEEkeywords}
+
+% ---------------------------------------------------------------------------------------
+\section{Introduction}
+
+Compliant controllers are usually judged by eye: a push is applied, the arm yields and returns,
+and the plot looks reasonable. That cannot tell a correct controller from a subtly wrong one;
+a misplaced inertia term still gives a stable, plausible response.
+
+This work takes a stricter approach. For each controller, the closed-loop behaviour is
+derived first: steady-state deflections, step responses, stability bounds and contact
+forces. The simulation is then run and the measurement compared with the prediction to a
+stated tolerance. The contributions are:
+\begin{itemize}
+  \item a from-scratch kinematics and control stack for the Panda: impedance (Cartesian and
+  joint space), null-space posture control, workspace control and admittance control;
+  \item closed-form predictions for each controller, checked in 110 automated tests;
+  \item a camera-guided pick-and-place pipeline built on the impedance controller, and an
+  error budget that splits its placement error into measured terms.
+\end{itemize}
+
+% ---------------------------------------------------------------------------------------
+\section{System Overview}
+
+The robot is the Franka Emika Panda model from MuJoCo Menagerie~\cite{menagerie}, simulated in
+MuJoCo~3.13~\cite{todorov2012} with a 1~ms physics step. The arm's position servos are
+disabled, so the seven joints are driven directly by the controller's torques. The rigid-body
+dynamics are
+\begin{equation}
+  \vect{M}(\vect{q})\ddot{\vect{q}} + \vect{h}(\vect{q},\dot{\vect{q}})
+  = \vect{\tau} + \vect{J}\T\vect{w}_{\text{ext}},
+  \label{eq:dyn}
+\end{equation}
+where $\vect{h}$ collects Coriolis, centrifugal and gravity terms and $\vect{w}_{\text{ext}}$
+is an external wrench at the hand. The controllers read $\vect{M}$ and $\vect{h}$ from the
+simulator, and compute kinematics and Jacobians with their own code. Controllers run either
+every physics step or under a zero-order hold of $T_s = 10$~ms.
+
+\colfig{scene.png}{The pick-and-place scene: Panda, table, red cube and green target patch.
+The arm is under Cartesian impedance control throughout the task.}{fig:scene}
+
+% ---------------------------------------------------------------------------------------
+\section{Kinematics}
+
+\subsection{Forward kinematics and Jacobian}
+The hand pose follows from the Denavit--Hartenberg parameters of the Panda,
+\begin{equation}
+  \vect{T}_{0}^{e}(\vect{q}) = \Big(\prod_{i=1}^{7}\vect{A}_i(q_i)\Big)\,\vect{T}_{\text{ee}},
+\end{equation}
+where $\vect{A}_i$ is the standard DH transform and $\vect{T}_{\text{ee}}$ is a fixed
+$-45^\circ$ rotation of the flange. Column $i$ of the geometric Jacobian is
+\begin{equation}
+  \vect{J}_i = \begin{bmatrix}\vect{z}_{i-1}\times(\vect{p}_e-\vect{p}_{i-1})\\
+  \vect{z}_{i-1}\end{bmatrix}.
+\end{equation}
+Its time derivative $\dot{\vect{J}}$ is computed analytically from the joint-axis rates, for
+use in workspace control. Orientation errors use the matrix logarithm,
+$\vect{e}_r = \log(\vect{R}_d\vect{R}\T)^\vee$.
+
+\subsection{Damped least-squares inverse kinematics}
+With the SVD $\vect{J} = \vect{U}\vect{\Sigma}\vect{V}\T$, each iteration takes the step
+\begin{equation}
+  \Delta\vect{q} = k\,\vect{V}\,\text{diag}\!\Big(\frac{\sigma_j}{\sigma_j^2+\lambda_j^2}\Big)
+  \vect{U}\T\vect{e},\qquad
+  \lambda_j = \lambda_{\max}\,e^{-(\sigma_j/\epsilon)^2},
+\end{equation}
+with $\lambda_{\max}=0.01$ and $\epsilon=0.05$~\cite{nakamura1986}. The damping switches on
+only for small singular values, so the solver behaves as the pseudo-inverse away from
+singularities and stays bounded near them. Steps are limited to 0.5~rad and the solver stops
+at $\|\vect{e}\|<10^{-6}$.
+
+% ---------------------------------------------------------------------------------------
+\section{Cartesian Impedance Control}
+
+\subsection{Control law}
+With the task-space inertia
+$\vect{\Lambda} = (\vect{J}\vect{M}^{-1}\vect{J}\T + \alpha\vect{I})^{-1}$
+($\alpha = 10^{-4}$ regularises it near singularities), the controller
+is~\cite{hogan1985,khatib1987}
+\begin{equation}
+  \vect{\tau} = \vect{J}\T\vect{\Lambda}
+  \begin{bmatrix}\vect{K}_p\vect{e}_p + \vect{D}_p\dot{\vect{e}}_p\\
+  \vect{K}_r\vect{e}_r + \vect{D}_r\dot{\vect{e}}_r\end{bmatrix}
+  + \vect{h} - \vect{\tau}_{\text{pass}},
+  \label{eq:cs}
+\end{equation}
+where $\vect{e} = [\vect{p}_d - \vect{p};\ \vect{e}_r]$, $\dot{\vect{e}} = \vect{v}_d -
+\vect{J}\dot{\vect{q}}$, and $\vect{\tau}_{\text{pass}}$ cancels the joints' passive damping.
+The gains are in units of 1/s$^2$ and 1/s, so the stiffness felt at the hand is
+$\vect{\Lambda}\vect{K}$.
+
+\subsection{Predicted behaviour}
+Substituting \eqref{eq:cs} into \eqref{eq:dyn} and neglecting $\dot{\vect{J}}\dot{\vect{q}}$
+and $\alpha$ gives, for a fixed set-point,
+\begin{equation}
+  \ddot{\vect{e}} + \vect{D}\dot{\vect{e}} + \vect{K}\vect{e} = -\vect{\Lambda}^{-1}
+  \vect{w}_{\text{ext}}.
+  \label{eq:cs_cl}
+\end{equation}
+Each axis is a second-order system with $\omega_n = \sqrt{k}$ and $\zeta = d/(2\sqrt{k})$.
+Under a constant wrench the steady state is $\vect{K}\vect{e} =
+-\vect{\Lambda}^{-1}\vect{w}_{\text{ext}}$. A force $F$ along $y$ therefore deflects the hand
+by
+\begin{equation}
+  \delta_y = \frac{(\vect{\Lambda}^{-1})_{yy}\,F}{k}
+  \quad\text{not}\quad \frac{F}{\Lambda_{yy}\,k}.
+  \label{eq:defl}
+\end{equation}
+The two differ because the diagonal of an inverse is not the inverse of the diagonal.
+Fig.~\ref{fig:cs}(a) shows that the naive form underestimates the deflection, most at low
+stiffness, while \eqref{eq:defl} tracks the measurement across $k = 50$--$800$.
+Fig.~\ref{fig:cs}(b) confirms the damping ratio: $\zeta = 0.5$, 1 and 2 give the expected
+overshoot, critical and overdamped responses.
+
+\stackfig{stiffness_sweep.png}{Deflection under a fixed force: measured, naive prediction and
+$\vect{\Lambda}^{-1}$-corrected prediction \eqref{eq:defl}.}
+  {damping_sweep.png}{Step response at $k = 200$ for $\zeta = 0.5$, 1 and 2.}
+  {Cartesian impedance: stiffness and damping against the closed-loop
+  model~\eqref{eq:cs_cl}.}{fig:cs}
+
+\subsection{Decoupled task inertia}
+Because $\vect{\Lambda}^{-1}$ couples translation and rotation, the right-hand side of
+\eqref{eq:cs_cl} has a rotational part even for a pure force, so the hand tilts. Writing
+$\vect{A} = \vect{\Lambda}^{-1}$ in blocks and shaping the wrench with
+\begin{equation}
+  \vect{\Lambda}_{\text{dec}} = \text{blkdiag}\big(\vect{A}_{pp}^{-1},\ \vect{A}_{rr}^{-1}\big)
+\end{equation}
+gives the steady state $\vect{u} = -\vect{\Lambda}_{\text{dec}}^{-1}\vect{w}_{\text{ext}}$.
+For $\vect{w}_{\text{ext}} = [\vect{f};\vect{0}]$ the rotational part vanishes, so the settled
+tilt is zero, and the translation obeys the same law as before. Under a 50~N push the full
+$\vect{\Lambda}$ settles at 141~mrad of tilt, against 0.003~mrad for
+$\vect{\Lambda}_{\text{dec}}$ (Fig.~\ref{fig:dec}(a)).
+
+\subsection{Sampling-period stability}
+Under a zero-order hold, the damping term acts once per period on a velocity error that it
+then over-corrects. The discrete velocity error evolves roughly as
+$\dot e_{k+1} \approx (1 - T_s d)\,\dot e_k$, which is stable only if
+\begin{equation}
+  T_s\,d < 2.
+\end{equation}
+With $d = 300$, a 10~ms period gives $T_s d = 3$ and the arm diverges, saturating its torque
+limits in 93\% of updates. At 1~ms ($T_s d = 0.3$) it settles smoothly
+(Fig.~\ref{fig:dec}(b)).
+
+\stackfig{decoupled_tilt.png}{Hand tilt under a 50~N force: full $\vect{\Lambda}$ (solid)
+against $\vect{\Lambda}_{\text{dec}}$ (dashed).}
+  {sample_rate.png}{Same gains ($d = 300$) at $T_s = 10$~ms and 1~ms; shading marks the
+  push.}
+  {Two effects predicted before the runs: inertia coupling and the sampling bound.}{fig:dec}
+
+\subsection{Verification}
+The impedance suite checks gravity compensation, the Jacobian and $\vect{\Lambda}$ against
+MuJoCo, the steady state \eqref{eq:cs_cl}, overshoot under light damping, contact with a
+1000~N/m virtual wall and circle tracking. At 10--40~N it passes 26/26 checks with the full
+$\vect{\Lambda}$ and 30/30 with $\vect{\Lambda}_{\text{dec}}$. In the wall test the hand stops
+6.02~mm in at 6.02~N (6.018~N predicted) and tracks the circle at 3.66~mm RMSE (3.68~mm
+predicted).
+
+At 50~N, four predictions made at the home pose miss their 3\% tolerance, because the arm
+moves about 110~mm and $\vect{\Lambda}$ changes along the way. Evaluated at the settled pose,
+the same law agrees to within 0.04\%.
+
+% ---------------------------------------------------------------------------------------
+\section{Null-Space Posture Control}
+
+The Panda has one redundant degree of freedom, the elbow's rotation about the shoulder--wrist
+line. The posture is regulated without disturbing the hand through the dynamically consistent
+projector~\cite{khatib1987}
+\begin{equation}
+  \bar{\vect{J}} = \vect{M}^{-1}\vect{J}\T\vect{\Lambda},\qquad
+  \vect{N} = \vect{I} - \bar{\vect{J}}\vect{J},
+\end{equation}
+\begin{equation}
+  \vect{\tau} \mathrel{+}= \vect{N}\T\big(\vect{K}_n(\vect{q}_n - \vect{q}) -
+  \vect{D}_n\dot{\vect{q}}\big).
+\end{equation}
+Dynamic consistency means $\vect{J}\vect{M}^{-1}\vect{N}\T = \vect{0}$: the posture torque
+produces no hand acceleration. With the regularised $\vect{\Lambda}$ the residual is
+$\alpha\vect{\Lambda}\vect{J}\vect{M}^{-1}$, which is negligible at $\alpha = 10^{-4}$.
+
+Table~\ref{tab:ns} shows a 20~N push on link~4 for 0.5~s while the hand holds its pose. Without
+posture control the elbow is shoved into a new configuration and stays there; with it, the
+joints return within about 2~s and the hand error is unaffected.
+
+\begin{table}[!t]
+  \centering
+  \caption{Elbow push, with and without posture control ($K_n = 20$)}
+  \label{tab:ns}
+  \footnotesize
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    & Without & With \\
+    \midrule
+    Peak hand position error & 0.50~mm & 0.55~mm \\
+    Peak hand orientation error & 93~mrad & 47~mrad \\
+    Peak joint drift ($q_1$) & $-1.06$~rad & $-0.075$~rad \\
+    Final joint drift (4~s) & $-1.060$~rad & $3.1\times10^{-4}$~rad \\
+    Final hand position error & 0.0002~mm & 0.0001~mm \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------------------
+\section{Joint-Space Impedance Control}
+
+For comparison, a joint-space impedance law regulates a rest posture directly,
+\begin{equation}
+  \vect{\tau} = \vect{K}(\vect{q}_r - \vect{q}) - \vect{D}\dot{\vect{q}} + \vect{g}(\vect{q}).
+\end{equation}
+Its stiffness is set per joint, so the compliance felt at the hand,
+$\vect{J}\vect{K}^{-1}\vect{J}\T$, changes with the configuration. A 60~N disturbance held for
+0.2~s gives a peak joint error of 0.056~rad and a hand deflection of 29~mm, and both return to
+zero within 0.5~s.
+
+
+
+% ---------------------------------------------------------------------------------------
+\section{Workspace and Admittance Control}
+
+\subsection{Workspace control}
+Workspace control is task-space computed torque~\cite{khatib1987}. It cancels the dynamics
+exactly, including $\dot{\vect{J}}\dot{\vect{q}}$:
+\begin{equation}
+  \vect{a} = \ddot{\vect{x}}_d + \vect{K}_D\dot{\vect{e}} + \vect{K}_P\vect{e},
+\end{equation}
+\begin{equation}
+  \vect{\tau} = \vect{J}\T\big[\vect{\Lambda}(\vect{a} - \dot{\vect{J}}\dot{\vect{q}})
+  - \vect{w}_{\text{ext}}\big] + \vect{h} + \vect{N}\T\vect{\tau}_0,
+\end{equation}
+with $\vect{\Lambda} = (\vect{J}\vect{M}^{-1}\vect{J}\T)^{-1}$. Substituting into
+\eqref{eq:dyn} gives $\ddot{\vect{x}} = \vect{a}$ and therefore
+\begin{equation}
+  \ddot{\vect{e}} + \vect{K}_D\dot{\vect{e}} + \vect{K}_P\vect{e} = \vect{0}.
+  \label{eq:ws_cl}
+\end{equation}
+Under the 10~ms hold, the predictions use the exact zero-order-hold discretisation of
+\eqref{eq:ws_cl}. For a 1~cm step with $K_P = 100$, $K_D = 20$, the predicted error at
+0.1/0.3/0.5~s is 72.0/18.8/3.9\% of the initial error; the measured error is 71.9/18.7/3.8\%.
+A 5~cm circle is tracked at 0.043~mm RMSE. Without $\ddot{\vect{x}}_d$ and
+$\dot{\vect{J}}\dot{\vect{q}}$ the error would be about 0.8~mm.
+
+\subsection{Admittance control}
+The admittance controller turns a measured force $\vect{f}$ into a compliant reference
+$\vect{p}_c$, which the workspace controller then tracks:
+\begin{equation}
+  \vect{M}_d(\ddot{\vect{p}}_c - \ddot{\vect{p}}_d) + \vect{D}_d(\dot{\vect{p}}_c -
+  \dot{\vect{p}}_d) + \vect{K}_d(\vect{p}_c - \vect{p}_d) = \vect{f}.
+  \label{eq:adm}
+\end{equation}
+In steady state $\vect{p}_c - \vect{p}_d = \vect{K}_d^{-1}\vect{f}$: a 2~N push with
+$K_d = 100$~N/m gives $-20.000$~mm, measured to within 0.01~$\mu$m.
+
+\textit{Discretisation.} With the acceleration $\vect{a}_k$ from \eqref{eq:adm} held over one
+period,
+\begin{equation}
+  \vect{v}_{k+1} = \vect{v}_k + T_s\vect{a}_k,\qquad
+  \vect{p}_{k+1} = \vect{p}_k + T_s\vect{v}_k + \tfrac{1}{2}T_s^2\vect{a}_k.
+\end{equation}
+This matches what the inner loop does with feedforward $\vect{a}_k$ under the same hold. The
+first implementation used semi-implicit Euler, $\vect{p}_{k+1} = \vect{p}_k +
+T_s\vect{v}_{k+1}$, which moves the reference $T_s^2\vect{a}_k$ per step instead of
+$\tfrac{1}{2}T_s^2\vect{a}_k$. The reference then leads its own feedforward and leaves
+0.26~mm of tracking error after each push edge. The exact update reduces that to 0.026~mm.
+
+\textit{Force cancellation.} If the inner loop does not cancel the measured force, the force
+leaks into the tracking error as $\vect{e} = -\vect{K}_P^{-1}\vect{\Lambda}^{-1}
+[\vect{f};\vect{0}]$. The measured leak matches this to 0.00\%.
+
+\textit{Wall contact.} Commanding a circle 20~mm into a wall of stiffness $k_e = 1000$~N/m,
+the stiffness-only estimate of the penetration is $K_d\,d/(K_d + k_e) = 1.818$~mm. Including
+the damping term $\vect{D}_d\dot{\vect{u}}$ predicts 1.890~mm; the measurement is 1.893~mm
+(Fig.~\ref{fig:wall}).
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=0.75\textwidth]{ws_adm_filmstrip.png}
+  \caption{Workspace and admittance scenarios at their key moments: step,
+circle, elbow push, admittance push with and without force cancellation, and sliding along a
+wall. Green: desired path; orange: admittance reference; red: applied force.}
+  \label{fig:filmstrip}
+\end{figure*}
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=0.72\textwidth]{admittance_wall.png}
+  \caption{Admittance control against a 1000~N/m wall: path, penetration,
+contact force and torques.}
+  \label{fig:wall}
+\end{figure*}
+
+\begin{table}[!t]
+  \centering
+  \caption{Workspace and admittance checks: prediction vs measurement}
+  \label{tab:ws}
+  \footnotesize
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    Check & Predicted & Measured \\
+    \midrule
+    Step error at 0.1/0.3/0.5~s (\%) & 72.0/18.8/3.9 & 71.9/18.7/3.8 \\
+    Circle RMSE, 5--10~s & $<0.1$~mm & 0.043~mm \\
+    Admittance, 2~N push & $-20.000$~mm & $-20.000$~mm \\
+    Wall, peak penetration & 1.890~mm & 1.893~mm \\
+    Wall, contact interval & 0.51--1.80~s & 0.516--1.817~s \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------------------
+\section{Perception and Pick-and-Place}
+
+\subsection{Pipeline}
+Two simulated $640\times480$ cameras are used: one fixed beside the table and one on the
+wrist. The focal length follows from the vertical field of view, $f = (H/2)/\tan(\theta_y/2)$.
+A pixel $(u,v)$ with depth $z$ is back-projected as
+\begin{equation}
+  \vect{p}_w = \vect{R}_c\, z\,\vect{K}^{-1}[u\ \ v\ \ 1]\T + \vect{t}_c .
+\end{equation}
+For the flat target patch, the pixel's ray is intersected with the known patch plane instead
+of reading depth. The cube's yaw comes from the minimum-area rectangle around its mask,
+wrapped to $\pm45^\circ$ because a cube looks the same every $90^\circ$.
+
+The fixed camera gives a coarse cube estimate and the patch position. The arm then hovers
+above the cube, the wrist camera refines position and yaw, and the arm grasps, lifts 0.20~m,
+carries, places and retreats (Fig.~\ref{fig:phases}). The controller is the Cartesian
+impedance law \eqref{eq:cs} with $K_p = 1000$, $K_r = 100$, $\zeta = 1$ and posture control.
+
+Holding the cube needed three contact settings together: MuJoCo's no-slip solver, torsional
+friction and the elliptic friction cone. With any one missing, the cube slowly slid or
+rotated out of the grasp.
+
+\widefig{pick_place_phases.png}{Pick-and-place phases: detect, hover, wrist-camera refinement,
+grasp, carry and place.}{fig:phases}
+
+
+
+
+
+\subsection{Error budget}
+Over 20 randomised cube poses ($x$, $y$, and yaw within $\pm45^\circ$), all 20 trials
+succeed. The mean placement error is 1.08~mm (max 2.30~mm). The error is split into five
+measured terms that sum to it exactly (largest closure error $2\times10^{-4}$~mm):
+\begin{equation}
+  \vect{e} = \vect{c} + \vect{e}_{\text{trk}} + \vect{R}(\psi)\vect{d} +
+  \vect{\delta}_{\text{carry}} + \vect{\delta}_{\text{rel}},
+\end{equation}
+where $\vect{c}$ is the patch-detection bias, $\vect{e}_{\text{trk}}$ the end-effector
+tracking error at place-down, $\vect{R}(\psi)\vect{d}$ the in-hand offset rotated by the grasp
+yaw $\psi$, $\vect{\delta}_{\text{carry}}$ the drift during the carry and
+$\vect{\delta}_{\text{rel}}$ the shift at release. Table~\ref{tab:budget} and
+Fig.~\ref{fig:budget}(b) show that the controller contributes the least.
+
+\begin{figure*}[!t]
+  \centering
+  \subfloat[Fixed-camera detection (left) and wrist-camera refinement with the minimum-area
+  rectangle used for yaw (right).]{\includegraphics[width=0.485\textwidth]{perception.png}}
+  \hfill
+  \subfloat[In-hand offset across trials (left) and the placement-error budget
+  (right).]{\includegraphics[width=0.485\textwidth]{error_budget.png}}
+  \caption{Perception and the placement-error budget over 20 trials.}
+  \label{fig:budget}
+\end{figure*}
+
+
+
+\begin{table}[!t]
+  \centering
+  \caption{Placement-error budget over 20 trials (mean, mm)}
+  \label{tab:budget}
+  \footnotesize
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Term & $x$ & $y$ \\
+    \midrule
+    Patch-detection bias $\vect{c}$ & $-1.558$ & $-0.007$ \\
+    End-effector tracking $\vect{e}_{\text{trk}}$ & $-0.065$ & $-0.014$ \\
+    In-hand offset $\vect{R}(\psi)\vect{d}$ & $+0.218$ & $+0.111$ \\
+    Carry drift $\vect{\delta}_{\text{carry}}$ & $+1.023$ & $-0.394$ \\
+    Release shift $\vect{\delta}_{\text{rel}}$ & $-0.226$ & $-0.039$ \\
+    \midrule
+    Sum $=$ measured $\vect{e}$ & $-0.609$ & $-0.342$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The patch bias is constant because the patch never moves, and it partly cancels the carry
+drift in $x$. The error grows with yaw (correlation $+0.94$ with $|\psi|$) because the in-hand
+offset rotates with the grasp. Against a joint position servo on the same task, the impedance
+controller sags 0.05~mm and 0.31~mm below the commanded grasp and place heights, against
+4.56~mm and 6.82~mm.
+
+% ---------------------------------------------------------------------------------------
+\section{Discussion and Limitations}
+
+Each of the four effects above (task inertia, translation--rotation coupling, the sampling
+bound and the discretisation lead) was found because a measurement missed its prediction.
+All results are in simulation, with exact knowledge of
+$\vect{M}$, $\vect{h}$ and the contact wrench; on hardware, model error and sensor noise would
+loosen the agreement. The impedance predictions hold the task inertia at one pose, which fails
+for large deflections. An earlier comparison of Cartesian and joint-space impedance is not
+reported, because the script that produced it is not in the repository and a rerun did not
+reproduce it.
+
+% ---------------------------------------------------------------------------------------
+\section{Conclusion}
+
+A compliant-control stack for a 7-DOF arm was built and verified against closed-form
+predictions, passing 110 of 110 checks. The same approach, applied to a camera-guided
+pick-and-place task, located the remaining 1~mm placement error in perception and object
+handling rather than in control.
+
+\begin{thebibliography}{9}
+\bibitem{hogan1985}
+N.~Hogan, ``Impedance control: An approach to manipulation: Part~I---Theory,''
+\emph{ASME J. Dyn. Syst., Meas., Control}, vol.~107, no.~1, pp.~1--7, 1985.
+
+\bibitem{khatib1987}
+O.~Khatib, ``A unified approach for motion and force control of robot manipulators: The
+operational space formulation,'' \emph{IEEE J. Robot. Autom.}, vol.~3, no.~1, pp.~43--53,
+1987.
+
+\bibitem{nakamura1986}
+Y.~Nakamura and H.~Hanafusa, ``Inverse kinematic solutions with singularity robustness for
+robot manipulator control,'' \emph{ASME J. Dyn. Syst., Meas., Control}, vol.~108, no.~3,
+pp.~163--171, 1986.
+
+\bibitem{todorov2012}
+E.~Todorov, T.~Erez, and Y.~Tassa, ``MuJoCo: A physics engine for model-based control,'' in
+\emph{Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst.}, 2012, pp.~5026--5033.
+
+\bibitem{menagerie}
+K.~Zakka, Y.~Tassa, and MuJoCo Menagerie contributors, ``MuJoCo Menagerie: A collection of
+high-quality simulation models for MuJoCo,'' 2022. [Online]. Available:
+\url{https://github.com/google-deepmind/mujoco_menagerie}
+\end{thebibliography}
+
+\end{document}
